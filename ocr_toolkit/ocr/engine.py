@@ -18,10 +18,23 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
+from ..config import resource_root
 from ..errors import OcrError
 from .text_layout import OcrLine, lines_from_payload, lines_to_text
 
-SWIFT_SRC = Path(__file__).resolve().parent / "swift" / "vision_image_ocr.swift"
+
+def swift_source() -> Path:
+    """Swift 源码位置：源码运行在项目内，打包后在 bundle 资源里。"""
+    bundled = resource_root() / "ocr_toolkit" / "ocr" / "swift" / "vision_image_ocr.swift"
+    if bundled.exists():
+        return bundled
+    return Path(__file__).resolve().parent / "swift" / "vision_image_ocr.swift"
+
+
+def bundled_binary() -> Path | None:
+    """打包时预编译好的 OCR 二进制（有就直接用，免去用户机器上现编译）。"""
+    path = resource_root() / "ocr_toolkit" / "ocr" / "bin" / "vision_image_ocr"
+    return path if path.exists() and os.access(path, os.X_OK) else None
 
 
 @dataclass
@@ -77,29 +90,41 @@ class VisionImageOcr:
     # ------------------------------------------------------------------ 可用性
     @staticmethod
     def toolchain() -> dict[str, Any]:
+        src = swift_source()
+        bundled = bundled_binary()
         return {
             "platform": sys.platform,
             "swiftc": shutil.which("swiftc"),
             "swift": shutil.which("swift"),
-            "source": str(SWIFT_SRC),
-            "source_exists": SWIFT_SRC.exists(),
+            "source": str(src),
+            "source_exists": src.exists(),
+            "bundled_binary": str(bundled) if bundled else None,
         }
 
     def available(self) -> bool:
+        if sys.platform != "darwin":
+            return False
+        if bundled_binary() is not None:
+            return True
         tc = self.toolchain()
-        return tc["platform"] == "darwin" and tc["source_exists"] and bool(tc["swiftc"] or tc["swift"])
+        return tc["source_exists"] and bool(tc["swiftc"] or tc["swift"])
 
     # ------------------------------------------------------------------ 二进制
     def ensure_binary(self) -> Path:
         if self._binary and self._binary.exists():
             return self._binary
+        bundled = bundled_binary()
+        if bundled is not None:
+            self._binary = bundled
+            return bundled
         if not self.available():
             tc = self.toolchain()
             raise OcrError(
                 "本地 OCR 不可用：需要 macOS + Xcode 命令行工具（swiftc/swift）。"
                 f"当前 platform={tc['platform']} swiftc={'有' if tc['swiftc'] else '无'}"
             )
-        src_hash = hashlib.sha256(SWIFT_SRC.read_bytes()).hexdigest()[:12]
+        src = swift_source()
+        src_hash = hashlib.sha256(src.read_bytes()).hexdigest()[:12]
         self.bin_dir.mkdir(parents=True, exist_ok=True)
         binary = self.bin_dir / f"vision_image_ocr_{src_hash}"
         if binary.exists() and os.access(binary, os.X_OK):
@@ -109,7 +134,7 @@ class VisionImageOcr:
         tmp = binary.with_suffix(".tmp")
         swiftc = shutil.which("swiftc")
         if swiftc:
-            cmd = [swiftc, "-O", "-o", str(tmp), str(SWIFT_SRC)]
+            cmd = [swiftc, "-O", "-o", str(tmp), str(src)]
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
             if proc.returncode != 0 or not tmp.exists():
                 tmp.unlink(missing_ok=True)
@@ -118,7 +143,7 @@ class VisionImageOcr:
             swift = shutil.which("swift")
             wrapper = tmp
             wrapper.write_text(
-                "#!/bin/sh\nexec \"%s\" \"%s\" \"$@\"\n" % (swift, SWIFT_SRC), encoding="utf-8"
+                "#!/bin/sh\nexec \"%s\" \"%s\" \"$@\"\n" % (swift, src), encoding="utf-8"
             )
             wrapper.chmod(0o755)
         os.replace(tmp, binary)

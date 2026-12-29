@@ -148,6 +148,11 @@ ocr_toolkit/
 │   └── utils.py         # 目录、命名、页范围解析
 ├── cli.py               # argparse，按 Param 自动生成子命令
 └── ui/                  # PySide6：main_window / worker / app
+
+packaging/               # 打包：entry.py（GUI/CLI 二合一入口）、.spec、icon.png
+scripts/
+├── build_dmg.sh         # 编译 OCR 助手 → PyInstaller → plist/签名 → DMG
+└── make_icon.sh         # icon.png → icon.icns
 ```
 
 设计要点：
@@ -172,12 +177,50 @@ AB_OCR_LIVE=1 ~/miniconda3/envs/audiobook-mediaserver/bin/python -m unittest tes
 
 **注意**：`--apply` 会真的改写工作台数据库里的该页正文，请在预览相似度满意后再用；写库前 UI 会二次确认。
 
-## 九、已知限制
+## 九、打包成 .app / DMG
 
+一条命令出包（需本机有 Xcode 命令行工具，用于编译 OCR 助手）：
+
+```bash
+bash scripts/build_dmg.sh
+```
+
+产物：
+
+| 文件 | 说明 |
+| --- | --- |
+| `dist/AudiobookOcrToolkit.app` | 120 MB，桌面程序「有声书 OCR 校对助手」 |
+| `dist/AudiobookOcrToolkit-1.0.0.dmg` | 53 MB，拖进 Applications 即可安装 |
+
+打包做了这些事：
+
+1. 先把 Vision OCR 助手 `swiftc -O` 编译好，作为资源进 bundle —— 用户机器**不需要 Xcode**；
+2. PyInstaller 打成 one-folder `.app`（排除 QtWebEngine/QtQuick 等未用模块，体积从 300+ MB 压到 120 MB）；
+3. 写入 `Info.plist`（显示名「有声书 OCR 校对助手」、版本、`LSMinimumSystemVersion 12.0`），再做 ad-hoc 签名；
+4. `hdiutil` 生成 UDZO 格式 DMG，内含 App 和 `Applications` 快捷方式。
+
+装好后：
+
+- **双击**是图形界面，写库前依旧二次确认；
+- 可写数据落在 `~/Library/Application Support/audiobook-ocr-toolkit/`（导出图、提示词、校验 JSON），不会写进 App 包内；
+- 打包后的程序同时**保留了命令行能力**，AI 可以这样调：
+
+```bash
+APP="/Applications/AudiobookOcrToolkit.app/Contents/MacOS/AudiobookOcrToolkit"
+"$APP" doctor
+"$APP" run --book-id 475 --chapter-id 2719 --pages 1-4 --apply
+"$APP" specs
+```
+
+限制：DMG 按**本机架构**（这台 Mac mini 是 arm64）构建；Intel Mac 需在 Intel 机器上重新执行 `build_dmg.sh`。首次打开若被 Gatekeeper 拦住，右键 App → 打开，或执行 `xattr -dr com.apple.quarantine /Applications/AudiobookOcrToolkit.app`。
+
+## 十、已知限制
+
+- 打包验证：`.app` 内置 OCR 二进制的 `doctor` 与真实 `run`（预览）通过，DMG 挂载只读运行正常；
 - 本地 OCR 依赖 macOS Vision，非 macOS（或在没有 `swiftc` 的机器上）只能走「粘贴模型回答」的流程；
 - 目前按单栏横排版面处理，双栏/竖排书需要扩展分段逻辑；
 - Vision 对个别形近字仍会错（例如把「闹」认成「闲」），预览相似度高于阈值不代表零错字，重要页面建议人工过一遍。
 
-## 十、License
+## 十一、License
 
 MIT

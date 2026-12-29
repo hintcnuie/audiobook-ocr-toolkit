@@ -37,7 +37,34 @@ $PY -m unittest discover -s tests -t . -v                  # 单元测试
 - 本地 OCR 的 Swift 辅助程序在**第一次识别时**自动用 `swiftc -O` 编译，产物按源码哈希缓存在 `var/bin/`；源码改了会自动重编译。
 - 没有 `swiftc` 但有 `swift` 时会退化成解释执行脚本；两者都没有则 `doctor` 明确报「本地 OCR 不可用」。
 
-## 4. 排障
+## 4. 打包（.app / DMG）
+
+```bash
+cd /Users/think/Documents-Local/dev/local-audiobook-mediaserver-Toolkit
+bash scripts/build_dmg.sh
+```
+
+产物与校验：
+
+```bash
+dist/AudiobookOcrToolkit.app                       # 120 MB
+dist/AudiobookOcrToolkit-1.0.0.dmg                 # 53 MB
+dist/AudiobookOcrToolkit.app/Contents/MacOS/AudiobookOcrToolkit doctor   # 内置 CLI 自检
+open dist/AudiobookOcrToolkit-1.0.0.dmg            # 挂载后拖进 Applications
+```
+
+打包链路：`libvision_image_ocr.swift` → `packaging/bin/vision_image_ocr`（预编译，随包分发）→ PyInstaller（`packaging/AudiobookOcrToolkit.spec`，排除未用的 Qt 模块）→ PlistBuddy 写显示名/版本 → `codesign --deep --sign -` → `hdiutil` 生成 UDZO DMG。
+
+打包运行时的路径约定（`ocr_toolkit/config.py`）：
+
+| 用途 | 源码运行 | 打包运行 |
+| --- | --- | --- |
+| 只读资源 | 项目目录 | `Contents/Frameworks`（`sys._MEIPASS`） |
+| 导出图 / 编译缓存 | `var/` | `~/Library/Application Support/audiobook-ocr-toolkit/` |
+
+可用 `AB_OCR_DATA_DIR` 覆盖可写目录；`AB_OCR_OUT_DIR`、`AB_OCR_BIN_DIR` 仍生效。
+
+## 5. 排障
 
 | 现象 | 处理 |
 | --- | --- |
@@ -47,6 +74,6 @@ $PY -m unittest discover -s tests -t . -v                  # 单元测试
 | 导入返回 `STALE_BASE_HASH` 类错误 | 导出后该页被改过，重新 `export` 再导入（客户端在未给 `base_hash` 时会自动重新获取） |
 | 界面卡在「执行中」 | 命令都在后台线程跑，等它结束；看「运行日志」页签的 stderr 日志 |
 
-## 5. 与主项目的关系
+## 6. 与主项目的关系
 
 本仓库只放**客户端**，可独立运行；它对主项目的唯一依赖是那三个 HTTP 接口契约（见 README 第二节）。主项目升级接口时，改 `ocr_toolkit/api/client.py` 即可，命令层和 UI 不用动。
