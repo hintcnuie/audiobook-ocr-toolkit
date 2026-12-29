@@ -1,0 +1,17 @@
+# 本地产物：导出图片、提示词、OCR 文本、校验结果、编译出的 OCR 二进制
+var/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+
+# macOS
+.DS_Store
+
+# 编辑器
+.idea/
+.vscode/
